@@ -563,6 +563,18 @@ func (a *asker) Ask(ctx context.Context, q prompt.Question) (string, error) {
 	}
 }
 
+// formatElapsed shows the time of the run in whole seconds: 0s, 42s, 3m05s.
+func formatElapsed(d time.Duration) string {
+	d = d.Truncate(time.Second)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	return d.String()
+}
+
 func formatDuration(d time.Duration) string {
 	switch {
 	case d < time.Second:

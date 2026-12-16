@@ -326,7 +326,7 @@ func (m *Model) statusBar() string {
 	if m.finished {
 		elapsed = m.ended.Sub(m.started)
 	}
-	right := formatDuration(elapsed.Truncate(time.Second))
+	right := formatElapsed(elapsed)
 	if m.finished {
 		right = "done in " + right
 	}
