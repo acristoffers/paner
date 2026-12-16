@@ -120,8 +120,11 @@ func (e *Engine) askpass(ctx context.Context, req ipc.Request) ipc.Response {
 		}
 		return ipc.Response{Error: err.Error()}
 	}
-	e.pwMu.Lock()
-	e.password = answer
-	e.pwMu.Unlock()
+	// A wrong password is given to sudo, which says so, but not kept.
+	if e.checkPassword(ctx, answer) {
+		e.pwMu.Lock()
+		e.password = answer
+		e.pwMu.Unlock()
+	}
 	return ipc.Response{Value: answer}
 }

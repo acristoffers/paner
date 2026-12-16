@@ -24,6 +24,8 @@ func (f *fakeEngine) Start(context.Context) error { return nil }
 func (f *fakeEngine) Retry(id string) error       { f.calls = append(f.calls, "retry "+id); return nil }
 func (f *fakeEngine) Cancel(id string) error      { f.calls = append(f.calls, "cancel "+id); return nil }
 func (f *fakeEngine) Skip(id string) error        { f.calls = append(f.calls, "skip "+id); return nil }
+func (f *fakeEngine) Run(id string) error         { f.calls = append(f.calls, "run "+id); return nil }
+func (f *fakeEngine) RunAll() error               { f.calls = append(f.calls, "run all"); return nil }
 func (f *fakeEngine) Running() bool               { return f.running }
 func (f *fakeEngine) LogDir() string              { return "" }
 
@@ -274,5 +276,45 @@ func TestOverlayKeepsWidth(t *testing.T) {
 	}
 	if !strings.Contains(out, "│ab│") {
 		t.Error("overlay missing")
+	}
+}
+
+func TestManualStart(t *testing.T) {
+	e := &fakeEngine{}
+	statuses := []engine.Status{
+		{ID: "apt", Name: "Install packages", State: engine.Idle, ExitCode: -1},
+		{ID: "swap", Name: "Create swap", State: engine.Idle, ExitCode: -1},
+	}
+	m := New(theme.DraculaTheme, "Installer", e, statuses, nil)
+	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30}, eventBatch{engine.FinishedEvent{}})
+	s := screen(m)
+	for _, want := range []string{"○ Install packages", "enter runs it", "not started: enter runs it", "enter: run step · a: run all", "○ 2"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("screen lacks %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "done in") {
+		t.Errorf("idle steps shown as done:\n%s", s)
+	}
+
+	m = update(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = update(t, m, keys("a")...)
+	if got := strings.Join(e.calls, ","); got != "run apt,run all" {
+		t.Errorf("calls %q", got)
+	}
+
+	// The clock counts only the time steps run.
+	m.elapsed = 3 * time.Second
+	m = update(t, m, eventBatch{engine.StatusEvent{Status: engine.Status{ID: "apt", Name: "Install packages", State: engine.Running, Started: time.Now()}}})
+	if m.finished || m.runTime() < 3*time.Second || m.runTime() > 4*time.Second {
+		t.Errorf("finished %v, run time %s", m.finished, m.runTime())
+	}
+	m = update(t, m, eventBatch{
+		engine.StatusEvent{Status: engine.Status{ID: "apt", Name: "Install packages", State: engine.Succeeded}},
+		engine.StatusEvent{Status: engine.Status{ID: "swap", Name: "Create swap", State: engine.Succeeded}},
+		engine.FinishedEvent{},
+	})
+	if s := screen(m); !strings.Contains(s, "done in 3s") {
+		t.Errorf("screen lacks the run time:\n%s", s)
 	}
 }

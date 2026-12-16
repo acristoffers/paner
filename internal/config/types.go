@@ -15,6 +15,9 @@ type Config struct {
 	Name string
 	// MaxParallel caps the number of steps running at once; 0 means the number of CPUs.
 	MaxParallel int
+	// Autostart starts every step when the TUI opens, instead of waiting
+	// for the user to start them, from the first file that sets it.
+	Autostart bool
 	// Shell is the command line that runs a script file, with the file appended.
 	Shell []string
 	// Env holds the variables of every file, in load order.

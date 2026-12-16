@@ -197,3 +197,24 @@ func TestLoadDirectoryWithRoot(t *testing.T) {
 		t.Errorf("steps: %v, %v", cfg.Steps[0].ID, cfg.Steps[len(cfg.Steps)-1].ID)
 	}
 }
+
+func TestAutostart(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.yml", "steps: [{id: a, run: 'true'}]\n")
+	write(t, dir, "b.yml", "autostart: true\nsteps: [{id: b, run: 'true'}]\n")
+	write(t, dir, "c.yml", "autostart: false\nsteps: [{id: c, run: 'true'}]\n")
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Autostart {
+		t.Error("autostart from the first file that sets it is lost")
+	}
+	cfg, err = Load(filepath.Join(dir, "a.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Autostart {
+		t.Error("autostart is on by default")
+	}
+}

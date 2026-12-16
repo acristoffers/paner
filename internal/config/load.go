@@ -24,6 +24,7 @@ var DefaultFiles = []string{"paner.yml", "paner.yaml"}
 type file struct {
 	Name        string     `yaml:"name"`
 	MaxParallel int        `yaml:"max_parallel"`
+	Autostart   *bool      `yaml:"autostart"`
 	Shell       []string   `yaml:"shell"`
 	Env         OrderedMap `yaml:"env"`
 	Vars        OrderedMap `yaml:"vars"`
@@ -110,8 +111,9 @@ func yamlFiles(dir string) ([]string, error) {
 }
 
 type loader struct {
-	seen map[string]bool
-	cfg  *Config
+	seen         map[string]bool
+	cfg          *Config
+	autostartSet bool
 }
 
 func (l *loader) load(path string) error {
@@ -149,6 +151,9 @@ func (l *loader) load(path string) error {
 	}
 	if cfg.MaxParallel == 0 {
 		cfg.MaxParallel = f.MaxParallel
+	}
+	if !l.autostartSet && f.Autostart != nil {
+		cfg.Autostart, l.autostartSet = *f.Autostart, true
 	}
 	if len(cfg.Shell) == 0 {
 		cfg.Shell = f.Shell

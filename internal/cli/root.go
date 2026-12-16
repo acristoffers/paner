@@ -25,7 +25,9 @@ var RootCmd = &cobra.Command{
 in a terminal UI that lists the steps and shows the output of the selected one.
 
 PATH is a YAML file or a directory of them; it defaults to paner.yml or paner.yaml in the
-current directory. Without a terminal, or with --no-tui, the output is printed line by line.`,
+current directory. The steps wait to be started from the UI, unless --autostart is given or
+the configuration sets autostart: true. Without a terminal, or with --no-tui, every step
+runs at once and the output is printed line by line.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	Args:          cobra.ArbitraryArgs,
@@ -91,6 +93,11 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		th, err := loadTheme(flags.Lookup("theme").Value.String())
 		if err != nil {
 			return err
+		}
+		opts.Manual = !cfg.Autostart
+		if flags.Changed("autostart") {
+			autostart, _ := flags.GetBool("autostart")
+			opts.Manual = !autostart
 		}
 		statuses, logDir, err = ui.Run(cfg, opts, th)
 		if err != nil {
@@ -170,10 +177,11 @@ func Execute() {
 
 func init() {
 	flags := RootCmd.Flags()
-	flags.StringSlice("only", nil, "Runs only these steps, and the steps they need (comma-separated ids).")
+	flags.StringSlice("only", nil, "Keeps only these steps, and the steps they need (comma-separated ids).")
 	flags.StringSlice("skip", nil, "Skips these steps (comma-separated ids).")
 	flags.StringArray("set", nil, "Sets a variable, KEY=VALUE, answering the prompt or var of that name. Repeatable.")
 	flags.BoolP("yes", "y", false, "Answers every prompt that has a default with it.")
+	flags.BoolP("autostart", "a", false, "Starts every step when the UI opens (default: the configuration's autostart).")
 	flags.Bool("no-tui", false, "Prints the output line by line instead of showing the terminal UI.")
 	flags.IntP("max-parallel", "j", 0, "Runs at most this many steps at once (default: max_parallel, or the number of CPUs).")
 	flags.String("log-dir", "", "Writes the logs here (default: $XDG_STATE_HOME/paner/NAME/TIME).")

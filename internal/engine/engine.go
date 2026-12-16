@@ -38,6 +38,10 @@ type Options struct {
 	MaxParallel int
 	// Executable is paner itself, which steps call as their helper. Empty means os.Executable.
 	Executable string
+	// Manual leaves the steps idle until Run or RunAll starts them. Setup
+	// still runs at the start, but asks the sudo password only when the
+	// first privileged step starts.
+	Manual bool
 }
 
 // Engine runs a configuration once; steps can be retried while it lives.
@@ -71,6 +75,9 @@ type Engine struct {
 	askToken string
 	password string
 	pwMu     sync.Mutex
+	// sudoMu serializes asking the sudo password; sudoReady says sudo can run.
+	sudoMu    sync.Mutex
+	sudoReady bool
 }
 
 // step is the engine's state of a step.
@@ -123,12 +130,21 @@ func New(cfg *config.Config, opts Options) (*Engine, error) {
 		}
 	}
 
-	needSetup := len(cfg.Vars) > 0
+	// Without vars, setup only asks the sudo password, which a manual run
+	// asks when the first privileged step starts.
+	sudo := false
 	for _, s := range selected {
-		needSetup = needSetup || s.Privileged
+		sudo = sudo || (s.Privileged && !opts.Manual)
 	}
-	if needSetup {
-		e.setup = &step{status: Status{ID: SetupID, Name: "Setup", Description: "Computes the variables and asks the sudo password", State: Pending, ExitCode: -1}}
+	if len(cfg.Vars) > 0 || sudo {
+		desc := "Computes the variables"
+		switch {
+		case sudo && len(cfg.Vars) > 0:
+			desc += " and asks the sudo password"
+		case sudo:
+			desc = "Asks the sudo password"
+		}
+		e.setup = &step{status: Status{ID: SetupID, Name: "Setup", Description: desc, State: Pending, ExitCode: -1}}
 		e.steps = append(e.steps, e.setup)
 		e.byID[SetupID] = e.setup
 	}
@@ -136,6 +152,10 @@ func New(cfg *config.Config, opts Options) (*Engine, error) {
 	skip := map[string]bool{}
 	for _, id := range opts.Skip {
 		skip[id] = true
+	}
+	initial := Pending
+	if opts.Manual {
+		initial = Idle
 	}
 	for _, s := range selected {
 		st := &step{cfg: s, status: Status{
@@ -146,7 +166,7 @@ func New(cfg *config.Config, opts Options) (*Engine, error) {
 			Privileged:  s.Privileged,
 			AllowFail:   s.AllowFailure,
 			Pos:         s.Pos(),
-			State:       Pending,
+			State:       initial,
 			ExitCode:    -1,
 			Attempt:     1,
 		}}
@@ -266,7 +286,7 @@ func (e *Engine) Close() {
 	}
 }
 
-// Wait blocks until every step reached a final state.
+// Wait blocks until every step reached a final state, or is idle.
 func (e *Engine) Wait() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -275,9 +295,10 @@ func (e *Engine) Wait() {
 	}
 }
 
+// allDone reports whether nothing runs or waits to run.
 func (e *Engine) allDone() bool {
 	for _, s := range e.steps {
-		if !s.status.State.Done() {
+		if !s.status.State.Done() && s.status.State != Idle {
 			return false
 		}
 	}
@@ -398,6 +419,8 @@ func (e *Engine) dependencies(s *step) (ready bool, blockedBy string) {
 			return false, fmt.Sprintf("needs %s, which is blocked", id)
 		case st == Cancelled:
 			return false, fmt.Sprintf("needs %s, which was cancelled", id)
+		case st == Idle:
+			return false, fmt.Sprintf("needs %s, which was not started", id)
 		default:
 			ready = false
 		}
@@ -472,6 +495,8 @@ func (e *Engine) Cancel(id string) error {
 	case st == Pending || st == Waiting:
 		e.setState(s, Cancelled, "cancelled by the user")
 		e.schedule()
+	case st == Idle:
+		return fmt.Errorf("%s was not started", s.status.Name)
 	default:
 		return fmt.Errorf("%s already finished: %s", s.status.Name, st)
 	}
@@ -486,7 +511,7 @@ func (e *Engine) Skip(id string) error {
 	if !ok || s.cfg == nil {
 		return fmt.Errorf("unknown step %q", id)
 	}
-	if st := s.status.State; st != Pending && st != Waiting && st != Blocked {
+	if st := s.status.State; st != Idle && st != Pending && st != Waiting && st != Blocked {
 		return fmt.Errorf("%s has started: only steps that have not started can be skipped", s.status.Name)
 	}
 	e.setState(s, Skipped, "skipped by the user")
@@ -525,7 +550,14 @@ func (e *Engine) Retry(id string) error {
 	}
 
 	e.reset(s)
-	// Steps blocked because of s, directly or not, get another chance.
+	e.unblock()
+	e.schedule()
+	return nil
+}
+
+// unblock gives another chance to the steps blocked by a step that is
+// pending again, directly or not. The lock must be held.
+func (e *Engine) unblock() {
 	for changed := true; changed; {
 		changed = false
 		for _, other := range e.steps {
@@ -541,7 +573,81 @@ func (e *Engine) Retry(id string) error {
 			}
 		}
 	}
+}
+
+// Run starts a step with the steps it needs that have not run, or did not
+// succeed. A finished step runs again; the steps it needs that succeeded,
+// were skipped or are up to date do not.
+func (e *Engine) Run(id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s, ok := e.byID[id]
+	if !ok {
+		return fmt.Errorf("unknown step %q", id)
+	}
+	if s == e.setup {
+		return fmt.Errorf("setup runs by itself: r runs it again")
+	}
+	if err := e.canRun(); err != nil {
+		return err
+	}
+	if st := s.status.State; !st.Done() && st != Idle {
+		return fmt.Errorf("%s is already %s", s.status.Name, st)
+	}
+
+	deps := config.Dependencies(e.cfg.Steps, id)
+	for _, other := range e.steps {
+		if other.cfg == nil || !deps[other.cfg.ID] {
+			continue
+		}
+		switch st := other.status.State; {
+		case st == Idle:
+			e.setState(other, Pending, "")
+		case st == Failed && !other.status.AllowFail, st == Blocked, st == Cancelled:
+			e.reset(other)
+		}
+	}
+	if s.status.State == Idle {
+		e.setState(s, Pending, "")
+	} else {
+		e.reset(s)
+	}
+	e.unblock()
 	e.schedule()
+	return nil
+}
+
+// RunAll starts every idle step.
+func (e *Engine) RunAll() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.canRun(); err != nil {
+		return err
+	}
+	n := 0
+	for _, s := range e.steps {
+		if s.status.State == Idle {
+			e.setState(s, Pending, "")
+			n++
+		}
+	}
+	if n == 0 {
+		return fmt.Errorf("every step was started already")
+	}
+	e.schedule()
+	return nil
+}
+
+// canRun tells why steps cannot be started, if they cannot. The lock must be held.
+func (e *Engine) canRun() error {
+	if e.ctx == nil || e.ctx.Err() != nil {
+		return fmt.Errorf("the run is over")
+	}
+	if e.setup != nil {
+		if st := e.setup.status.State; st.Done() && st != Succeeded {
+			return fmt.Errorf("setup did not succeed: r on it runs it again")
+		}
+	}
 	return nil
 }
 

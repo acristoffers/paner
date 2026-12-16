@@ -56,6 +56,8 @@ type Engine interface {
 	Retry(id string) error
 	Cancel(id string) error
 	Skip(id string) error
+	Run(id string) error
+	RunAll() error
 	Running() bool
 	LogDir() string
 }
@@ -93,9 +95,11 @@ type Model struct {
 	confirmQuit bool
 	quitting    bool
 
+	// started is when steps last began to run; elapsed adds up the time
+	// they ran before, while idle steps waited for the user.
 	started  time.Time
+	elapsed  time.Duration
 	finished bool
-	ended    time.Time
 	frame    int
 	flash    string
 	flashAt  time.Time
@@ -218,6 +222,9 @@ func (m *Model) apply(ev any) {
 		if v, ok := m.byID[ev.Status.ID]; ok {
 			v.status = ev.Status
 		}
+		if st := ev.Status.State; !st.Done() && st != engine.Idle {
+			m.resume()
+		}
 	case engine.OutputEvent:
 		if v, ok := m.byID[ev.Step]; ok {
 			v.output.Write(ev.Data)
@@ -229,11 +236,39 @@ func (m *Model) apply(ev any) {
 				m.follow = true
 			}
 		}
-		m.finished = false
+		m.resume()
 	case engine.FinishedEvent:
-		m.finished = true
-		m.ended = time.Now()
+		if !m.finished {
+			m.finished = true
+			m.elapsed += time.Since(m.started)
+		}
 	}
+}
+
+// resume restarts the clock when steps run after the run had finished.
+func (m *Model) resume() {
+	if m.finished {
+		m.finished = false
+		m.started = time.Now()
+	}
+}
+
+// runTime is how long steps have been running.
+func (m *Model) runTime() time.Duration {
+	if m.finished {
+		return m.elapsed
+	}
+	return m.elapsed + time.Since(m.started)
+}
+
+// hasIdle reports whether some steps wait for the user to start them.
+func (m *Model) hasIdle() bool {
+	for _, v := range m.steps {
+		if v.status.State == engine.Idle {
+			return true
+		}
+	}
+	return false
 }
 
 // enqueue queues a question. Questions are asked in the order they come,
@@ -491,11 +526,23 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, openPager(v.status.LogPath)
 			}
 		}
-	case "p", "enter":
-		if len(m.questions) == 0 {
-			if key == "p" {
-				m.setFlash("no question waiting")
+	case "enter":
+		if v := m.current(); v != nil {
+			if err := m.engine.Run(v.status.ID); err != nil {
+				m.setFlash(err.Error())
+			} else {
+				m.setFlash("running " + v.status.Name)
 			}
+		}
+	case "a":
+		if err := m.engine.RunAll(); err != nil {
+			m.setFlash(err.Error())
+		} else {
+			m.setFlash("running every step")
+		}
+	case "p":
+		if len(m.questions) == 0 {
+			m.setFlash("no question waiting")
 			return m, nil
 		}
 		m.modalHidden = false

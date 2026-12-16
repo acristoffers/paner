@@ -110,6 +110,15 @@ func (e *Engine) execStep(ctx context.Context, s *step, envv env, out io.Writer)
 		return result{Failed, err.Error(), -1}
 	}
 
+	if cfg.Privileged {
+		if err := e.ensureSudo(ctx, s, out); err != nil {
+			if errors.Is(err, prompt.ErrCancelled) {
+				return interrupted()
+			}
+			return failed(err)
+		}
+	}
+
 	for i, c := range cfg.Conditions {
 		header(out, "condition", c.Run)
 		code, err := e.shellCommand(ctx, c.Run, dir, envv, out, out)

@@ -29,7 +29,8 @@ nix profile install github:acristoffers/paner
 paner                      # runs ./paner.yml (or ./paner.yaml)
 paner path/to/dir          # runs dir/paner.yml, or every YAML file in dir
 paner a.yml b.yml          # runs both, as one set of steps
-paner --only docker        # runs docker and the steps it needs
+paner --autostart          # starts every step at once, instead of waiting for you
+paner --only docker        # shows only docker and the steps it needs
 paner --yes                # answers every question that has a default with it
 paner --set SWAP_SIZE=8GB  # answers the SWAP_SIZE question
 paner --no-tui             # prints the output line by line (the default without a terminal)
@@ -37,7 +38,12 @@ paner validate             # checks the files without running anything
 paner list                 # prints the steps by dependency level
 ```
 
-Without a terminal, or with `--no-tui`, paner prints each line of output prefixed by its step,
+In the terminal UI the steps wait for you: `enter` runs the selected step, with the steps it
+needs that have not run yet, and `a` runs every step. Only the vars are computed when paner
+starts. `--autostart`, or `autostart: true` in the configuration, starts every step at once
+instead.
+
+Without a terminal, or with `--no-tui`, every step runs at once and paner prints each line of output prefixed by its step,
 asks questions on the terminal if there is one, and fails the questions it cannot ask. Either way
 it ends with a summary, one line per step, and exits with 1 if a step failed. The full output of
 every step is kept in `$XDG_STATE_HOME/paner/NAME/TIME/` (`--log-dir` to change it).
@@ -58,7 +64,9 @@ paner examples/demo
 | `ctrl+d`/`ctrl+u`          | scroll the output by half a page                     |
 | `f`                        | follow the output                                    |
 | `/`                        | filter the steps                                     |
-| `p`, `enter`               | answer the waiting questions (`esc` puts one aside)  |
+| `enter`                    | run the selected step, with the steps it needs       |
+| `a`                        | run every step that has not started                  |
+| `p`                        | answer the waiting questions (`esc` puts one aside)  |
 | `r`                        | run the selected step again, and the steps it blocked |
 | `x`                        | cancel the selected step                             |
 | `s`                        | skip the selected step, if it has not started        |
@@ -70,6 +78,7 @@ paner examples/demo
 ```yaml
 name: Machine Installer
 max_parallel: 4                 # default: the number of CPUs
+autostart: true                 # start every step when the UI opens (default: wait for the user)
 shell: [bash, -euo, pipefail]   # the default; runs each script
 
 env:                            # exported to every step; ${PANER_DIR} is this file's directory
@@ -182,7 +191,7 @@ Steps also get `PANER_STEP` (their id), `PANER_DIR` (the directory of their file
 ### sudo
 
 Steps that use sudo declare it with `privileged: true`. paner asks the password once, before the
-first of them starts, checks it, and gives it to sudo when they need it (through `SUDO_ASKPASS`),
+first of them starts (when paner starts, with `--autostart`), checks it, and gives it to sudo when they need it (through `SUDO_ASKPASS`),
 so sudo never writes to the screen. The password stays in memory, for the run only. If sudo needs
 no password, paner asks none. In the other steps, `sudo` fails at once and says the step is not
 privileged.

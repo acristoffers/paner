@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/acristoffers/paner/internal/engine"
 	"github.com/charmbracelet/lipgloss"
@@ -105,7 +104,7 @@ func (m *Model) stateStyle(st engine.State) lipgloss.Style {
 		return base.Foreground(m.theme.Secondary).Bold(true)
 	case engine.Blocked, engine.Cancelled:
 		return base.Foreground(m.theme.Secondary)
-	case engine.Skipped, engine.Pending, engine.Waiting:
+	case engine.Skipped, engine.Idle, engine.Pending, engine.Waiting:
 		return base.Faint(true)
 	}
 	return base
@@ -196,8 +195,11 @@ func (m *Model) detailLines(width int) []string {
 		title += dim.Render(" (" + st.ID + ")")
 	}
 	state := m.stateStyle(st.State).Render(st.State.Icon() + " " + st.State.String())
-	if st.Reason != "" {
+	switch {
+	case st.Reason != "":
 		state += dim.Render(" — " + st.Reason)
+	case st.State == engine.Idle:
+		state += dim.Render(" — enter runs it, with the steps it needs")
 	}
 	lines = append(lines, trunc(title), trunc(state))
 	if st.Description != "" {
@@ -280,6 +282,8 @@ func (m *Model) outputView(width, height int) string {
 	if n == 0 {
 		msg := "no output yet"
 		switch {
+		case v.status.State == engine.Idle:
+			msg = "not started: enter runs it"
 		case v.status.State == engine.Pending || v.status.State == engine.Waiting:
 			msg = "not started"
 		case v.status.State.Done():
@@ -318,16 +322,14 @@ func (m *Model) statusBar() string {
 	add(counts[engine.Running]+counts[engine.Checking], spinner[m.frame%len(spinner)], engine.Running)
 	add(counts[engine.Prompting], "?", engine.Prompting)
 	add(counts[engine.Pending]+counts[engine.Waiting], "·", engine.Pending)
+	add(counts[engine.Idle], "○", engine.Idle)
 	add(counts[engine.Skipped], "◌", engine.Skipped)
 	add(counts[engine.Blocked]+counts[engine.Cancelled], "⊘", engine.Blocked)
 	left := " " + strings.Join(parts, base.Render("  "))
 
-	elapsed := time.Since(m.started)
-	if m.finished {
-		elapsed = m.ended.Sub(m.started)
-	}
-	right := formatElapsed(elapsed)
-	if m.finished {
+	idle := m.hasIdle()
+	right := formatElapsed(m.runTime())
+	if m.finished && !idle {
 		right = "done in " + right
 	}
 	right += " "
@@ -338,6 +340,8 @@ func (m *Model) statusBar() string {
 		middle = base.Foreground(m.theme.Secondary).Render(m.flash)
 	case len(m.questions) > 0 && m.modal == nil:
 		middle = base.Foreground(m.theme.Secondary).Bold(true).Render(fmt.Sprintf("%d question(s) waiting: p to answer", len(m.questions)))
+	case idle:
+		middle = dim.Render("enter: run step · a: run all · r/x/s: retry/cancel/skip · ?: help")
 	case m.finished:
 		middle = dim.Render("r: run again · e: log · q: quit · ?: help")
 	default:
@@ -369,7 +373,9 @@ g/G           first/last step, or top/bottom of the output
 ctrl+d/ctrl+u scroll the output by half a page
 f             follow the output
 /             filter the steps (esc clears)
-p, enter      answer the waiting questions
+enter         run the selected step, with the steps it needs
+a             run every step not started yet
+p             answer the waiting questions
 r             run the selected step again
 x             cancel the selected step
 s             skip the selected step

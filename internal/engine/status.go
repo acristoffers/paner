@@ -14,8 +14,10 @@ import (
 type State int
 
 const (
+	// Idle steps wait for the user to start them (Options.Manual).
+	Idle State = iota
 	// Pending steps wait for the steps they need.
-	Pending State = iota
+	Pending
 	// Waiting steps have what they need, and wait for a free slot or a lock.
 	Waiting
 	// Checking steps evaluate their conditions and done_if.
@@ -38,7 +40,7 @@ const (
 	Cancelled
 )
 
-var stateNames = [...]string{"pending", "waiting", "checking", "prompting", "running", "succeeded", "up to date", "skipped", "failed", "blocked", "cancelled"}
+var stateNames = [...]string{"idle", "pending", "waiting", "checking", "prompting", "running", "succeeded", "up to date", "skipped", "failed", "blocked", "cancelled"}
 
 func (s State) String() string {
 	if int(s) < len(stateNames) {
@@ -144,7 +146,7 @@ type Asker interface {
 	Ask(ctx context.Context, q prompt.Question) (string, error)
 }
 
-var stateIcons = [...]string{"·", "⌛", "…", "?", "▸", "✓", "≡", "◌", "✗", "⊘", "■"}
+var stateIcons = [...]string{"○", "·", "⌛", "…", "?", "▸", "✓", "≡", "◌", "✗", "⊘", "■"}
 
 // Icon is the mark shown before a step in this state.
 func (s State) Icon() string {

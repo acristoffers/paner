@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -578,3 +579,160 @@ steps:
 type askFunc func(context.Context, prompt.Question) (string, error)
 
 func (f askFunc) Ask(ctx context.Context, q prompt.Question) (string, error) { return f(ctx, q) }
+
+// wait blocks until nothing runs or waits to run.
+func (h *harness) wait() {
+	h.t.Helper()
+	done := make(chan struct{})
+	go func() { h.e.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		h.t.Fatalf("run did not settle: %+v", h.e.Statuses())
+	}
+}
+
+func TestManual(t *testing.T) {
+	h := start(t, `
+vars:
+  X: echo x
+steps:
+  - id: a
+    run: echo a >> order
+  - id: b
+    needs: [a]
+    run: echo b >> order
+  - id: c
+    needs: [b]
+    run: echo c >> order
+  - id: d
+    run: echo d >> order
+  - id: e
+    needs: [a]
+    run: test -f ok
+  - id: f
+    needs: [e]
+    run: echo f >> order
+  - id: g
+    run: echo g >> order
+`, engine.Options{Manual: true})
+	h.wait()
+	h.expect(engine.SetupID, engine.Succeeded, "")
+	for _, id := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		h.expect(id, engine.Idle, "")
+	}
+	if h.e.Cancel("a") == nil || h.e.Retry("a") == nil || h.e.Run(engine.SetupID) == nil {
+		t.Error("cancel, retry or run accepted a step that cannot")
+	}
+	order := func() string { return strings.Join(strings.Fields(h.file("order")), " ") }
+
+	// A step runs with the steps it needs, and nothing else.
+	if err := h.e.Run("c"); err != nil {
+		t.Fatal(err)
+	}
+	h.wait()
+	if got := order(); got != "a b c" {
+		t.Errorf("order %q", got)
+	}
+	for _, id := range []string{"d", "e", "f", "g"} {
+		h.expect(id, engine.Idle, "")
+	}
+
+	// A failing need blocks it; the needs that succeeded do not run again.
+	if err := h.e.Run("f"); err != nil {
+		t.Fatal(err)
+	}
+	h.wait()
+	h.expect("e", engine.Failed, "")
+	h.expect("f", engine.Blocked, "needs e")
+
+	// A finished step runs again, alone.
+	if err := h.e.Run("c"); err != nil {
+		t.Fatal(err)
+	}
+	h.wait()
+	if got := order(); got != "a b c c" {
+		t.Errorf("order after running c again %q", got)
+	}
+
+	// Running a blocked step runs the need that failed again.
+	if err := os.WriteFile(filepath.Join(h.dir, "ok"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.Run("f"); err != nil {
+		t.Fatal(err)
+	}
+	h.wait()
+	h.expect("e", engine.Succeeded, "")
+	h.expect("f", engine.Succeeded, "")
+	if st := h.status("e"); st.Attempt != 2 {
+		t.Errorf("e attempt %d, want 2", st.Attempt)
+	}
+
+	// Idle steps can be skipped; run all starts the others.
+	if err := h.e.Skip("g"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.RunAll(); err != nil {
+		t.Fatal(err)
+	}
+	h.wait()
+	h.expect("d", engine.Succeeded, "")
+	h.expect("g", engine.Skipped, "")
+	if got := order(); got != "a b c c f d" {
+		t.Errorf("order after run all %q", got)
+	}
+	if h.e.RunAll() == nil {
+		t.Error("run all with no idle step did not fail")
+	}
+}
+
+func TestManualSudo(t *testing.T) {
+	t.Setenv("PATH", fakeSudo(t)+":"+os.Getenv("PATH"))
+	asker := &fakeAsker{answers: map[string]string{"[sudo] password for " + currentUser(t): "secret"}}
+	h := start(t, `
+steps:
+  - id: plain
+    run: echo plain > plain
+  - id: root
+    privileged: true
+    run: sudo sh -c 'echo ran > as-root'
+  - id: root2
+    privileged: true
+    run: sudo sh -c 'echo ran > as-root2'
+`, engine.Options{Asker: asker, Manual: true})
+	h.wait()
+	for _, st := range h.e.Statuses() {
+		if st.ID == engine.SetupID {
+			t.Error("setup with no vars in a manual run")
+		}
+	}
+	if err := h.e.Run("plain"); err != nil {
+		t.Fatal(err)
+	}
+	h.wait()
+	if n := len(asker.questions()); n != 0 {
+		t.Errorf("%d questions before a privileged step ran", n)
+	}
+	if err := h.e.RunAll(); err != nil {
+		t.Fatal(err)
+	}
+	h.wait()
+	h.expect("root", engine.Succeeded, "")
+	h.expect("root2", engine.Succeeded, "")
+	questions := asker.questions()
+	if len(questions) != 1 || questions[0].Type != prompt.Password || (questions[0].Step != "root" && questions[0].Step != "root2") {
+		t.Errorf("questions: %+v", questions)
+	}
+	if h.file("as-root") != "ran" || h.file("as-root2") != "ran" {
+		t.Errorf("privileged steps did not run as root:\n%s\n%s", h.log("root"), h.log("root2"))
+	}
+}
+
+func currentUser(t *testing.T) string {
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Username
+}

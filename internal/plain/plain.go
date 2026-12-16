@@ -164,6 +164,9 @@ func StatusLine(st engine.Status, color bool) string {
 	if st.Reason != "" {
 		extra = append(extra, st.Reason)
 	}
+	if st.State == engine.Idle {
+		extra = append(extra, "not started")
+	}
 	if st.Note != "" {
 		extra = append(extra, st.Note)
 	}

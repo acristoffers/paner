@@ -101,7 +101,7 @@ func (e *Engine) runSetup() {
 
 	envv, err := e.computeVars(ctx, s, out)
 	if err == nil && e.needsSudo() {
-		err = e.acquireSudo(ctx, s, out)
+		err = e.ensureSudo(ctx, s, out)
 	}
 
 	e.mu.Lock()
@@ -161,15 +161,31 @@ func (e *Engine) computeVars(ctx context.Context, s *step, out io.Writer) (env, 
 	return envv, nil
 }
 
+// needsSudo reports whether a privileged step is to run.
 func (e *Engine) needsSudo() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, s := range e.steps {
-		if s.cfg != nil && s.cfg.Privileged && !s.status.State.Done() {
+		if st := s.status.State; s.cfg != nil && s.cfg.Privileged && !st.Done() && st != Idle {
 			return true
 		}
 	}
 	return false
+}
+
+// ensureSudo makes sure sudo can run, asking the password once for the
+// whole run. Steps calling it together wait for the first to get it.
+func (e *Engine) ensureSudo(ctx context.Context, s *step, out io.Writer) error {
+	e.sudoMu.Lock()
+	defer e.sudoMu.Unlock()
+	if e.sudoReady {
+		return nil
+	}
+	if err := e.acquireSudo(ctx, s, out); err != nil {
+		return err
+	}
+	e.sudoReady = true
+	return nil
 }
 
 // acquireSudo asks the sudo password and checks it, unless sudo needs none.
@@ -197,7 +213,7 @@ func (e *Engine) acquireSudo(ctx context.Context, s *step, out io.Writer) error 
 		name = u.Username
 	}
 	for attempt := 1; attempt <= 3; attempt++ {
-		q := prompt.Question{Step: SetupID, StepName: "Setup", Type: prompt.Password, Header: fmt.Sprintf("[sudo] password for %s", name)}
+		q := prompt.Question{Step: s.status.ID, StepName: s.status.Name, Type: prompt.Password, Header: fmt.Sprintf("[sudo] password for %s", name)}
 		if attempt > 1 {
 			q.Header += " (wrong password, try again)"
 		}
