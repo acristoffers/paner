@@ -162,7 +162,7 @@ func (m *Model) listView(width, height int) string {
 		pad := max(0, width-2-lipgloss.Width(name)-lipgloss.Width(extraText)-lipgloss.Width(right))
 
 		if selected {
-			bg := lipgloss.NewStyle().Background(m.theme.SelectionBackground).Foreground(m.theme.Background).Bold(true)
+			bg := lipgloss.NewStyle().Background(m.theme.SelectionBackground).Foreground(m.theme.SelectionForeground()).Bold(true)
 			if m.focus != focusSteps {
 				bg = bg.Bold(false)
 			}

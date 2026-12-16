@@ -193,7 +193,7 @@ func (m *modal) view(th theme.Theme, width, queued int) string {
 	base := lipgloss.NewStyle().Background(th.Background).Foreground(th.Foreground)
 	accent := base.Foreground(th.Accent).Bold(true)
 	dim := base.Faint(true)
-	selected := base.Background(th.SelectionBackground).Foreground(th.Background).Bold(true)
+	selected := base.Background(th.SelectionBackground).Foreground(th.SelectionForeground()).Bold(true)
 
 	var lines []string
 	who := q.StepName

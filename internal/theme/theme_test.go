@@ -56,3 +56,19 @@ red: '#AA0000'
 		t.Errorf("theme with defaults = %+v", th)
 	}
 }
+
+func TestSelectionForeground(t *testing.T) {
+	// Dracula selects in light purple: text in the dark background color.
+	if got := DraculaTheme.SelectionForeground(); got != DraculaTheme.Background {
+		t.Errorf("dracula: %s", got)
+	}
+	// Catppuccin selects in dark gray: text in the light foreground color.
+	if got := CatppuccinTheme.SelectionForeground(); got != CatppuccinTheme.Foreground {
+		t.Errorf("catppuccin: %s", got)
+	}
+	// Colors that are not #rrggbb keep the old behavior.
+	ansi := Theme{Foreground: "7", Background: "0", SelectionBackground: "4"}
+	if got := ansi.SelectionForeground(); got != "0" {
+		t.Errorf("ANSI colors: %s", got)
+	}
+}
