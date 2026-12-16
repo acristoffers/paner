@@ -1,0 +1,79 @@
+steps:
+  - id: apt
+    name: Install common packages
+    privileged: true
+    locks: [dpkg]
+    conditions:
+      - run: '[[ $HAS_APT == yes ]]'
+        reason: no apt
+    done_if: all-installed apt-transport-https build-essential ca-certificates chrony curl dmidecode git git-lfs yq jq libjson-c-dev libnvme-dev libssl-dev openssl pkg-config software-properties-common flake8 zstd
+    run: |
+      if command -v prime-select &>/dev/null; then
+        sudo prime-select nvidia
+      fi
+      sudo apt-get update
+      sudo apt-get upgrade -y
+      sudo apt-get install -y apt-transport-https build-essential ca-certificates chrony curl dmidecode \
+        git git-lfs yq jq libjson-c-dev libnvme-dev libssl-dev openssl pkg-config \
+        software-properties-common flake8 zstd
+
+  - id: swap
+    name: Create swap
+    privileged: true
+    done_if: '[ -f /swap ]'
+    prompts:
+      - var: SWAP_SIZE
+        type: choose
+        header: Swap size
+        options: [2GB, 4GB, 8GB, 16GB, 24GB, 32GB]
+        default: 8GB
+    run: |
+      sudo fallocate -l "${SWAP_SIZE}" /swap
+      sudo mkswap /swap
+      sudo swapon /swap
+      sudo sed -i "/swap/d" /etc/fstab
+      printf "/swap\tnone\tswap\tsw\t0\t0\n" | sudo tee -a /etc/fstab
+
+  - id: hostname
+    name: Set up hostname
+    privileged: true
+    conditions:
+      - run: '[[ $IS_NVIDIA == yes ]]'
+        reason: only for Jetson machines
+    prompts:
+      - var: CHANGE_HOSTNAME
+        type: confirm
+        header: Change the hostname?
+        default: false
+        "no": {then: done, reason: kept the hostname}
+      - var: HOST_NAME
+        type: input
+        header: Hostname
+        default_from: hostname
+    run: |
+      if [ "$(hostnamectl --version | grep systemd | cut -d' ' -f2)" -ge 249 ]; then
+        sudo hostnamectl hostname "$HOST_NAME"
+      else
+        sudo hostnamectl set-hostname "$HOST_NAME"
+      fi
+
+  - id: timezone
+    name: Set up locale and time zone
+    privileged: true
+    conditions:
+      - run: '[[ $IS_NVIDIA == yes ]]'
+        reason: only for Jetson machines
+    prompts:
+      - var: TIMEZONE
+        type: filter
+        header: Time zone
+        options_from: timedatectl list-timezones
+        default_from: timedatectl show --property=Timezone --value
+    run: |
+      echo 'en_US.UTF-8 UTF-8' | sudo dd status=none of=/etc/locale.gen
+      sudo rm -f /var/lib/locales/supported.d/*
+      sudo locale-gen
+      sudo ln -fs "/usr/share/zoneinfo/${TIMEZONE}" /etc/localtime
+      sudo DEBIAN_FRONTEND=noninteractive dpkg-reconfigure tzdata
+      sudo sed -Ei '/^(LANG|LC)/d' /etc/environment
+      printf 'LANG=en_US.UTF-8\nLANGUAGE=en_US:en\nLC_ALL=en_US.UTF-8\n' | sudo tee -a /etc/environment

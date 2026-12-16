@@ -1,0 +1,21 @@
+steps:
+  - id: docker
+    name: Set up docker
+    privileged: true
+    needs: [apt]
+    locks: [dpkg]
+    conditions:
+      - run: '[[ $HAS_APT == yes ]] || command -v docker'
+        reason: no docker and no apt to install it
+        else: fail
+    script: ../scripts/docker.sh
+
+  - id: docker-login
+    name: Log in to the docker registry
+    needs: [docker]
+    done_if: grep -q registry.example.com ~/.docker/config.json
+    prompts:
+      - {var: DOCKER_USER, type: input, header: Docker registry username}
+      - {var: DOCKER_PSWD, type: password, header: Docker registry password}
+    run: |
+      echo "$DOCKER_PSWD" | docker login registry.example.com --username "$DOCKER_USER" --password-stdin

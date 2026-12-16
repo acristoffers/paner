@@ -1,0 +1,60 @@
+steps:
+  - id: machine
+    name: Find the machine
+    description: Chooses the machine at runtime, as a script would after reading a database.
+    run: |
+      echo "Looking up the machine database…"
+      sleep 0.5
+      machine=$(paner prompt choose --header "Machine to install" "Rover (RVR-0001)" "Drone (DRN-0042)" "Simulator (SIM-0000)")
+      echo "Installing $machine"
+      paner set MACHINE="$machine"
+
+  - id: machine-config
+    name: Write the machine configuration
+    needs: [machine]
+    run: |
+      echo "MACHINE=$MACHINE"
+      sleep 0.5
+
+  - id: build
+    name: Build kernel modules
+    timeout: 1m
+    run: |
+      for f in xt_owner sch_prio cls_fw; do
+        echo "  CC [M]  net/$f.o"
+        sleep 0.7
+      done
+      echo "  LD [M]  modules"
+
+  - id: flaky
+    name: Flaky download
+    description: Fails the first time; select it and press r to run it again.
+    run: |
+      echo "Downloading…"
+      sleep 1
+      if [ ! -f /tmp/paner-demo-flaky ]; then
+        touch /tmp/paner-demo-flaky
+        echo -e "\e[31mconnection reset by peer\e[0m" >&2
+        exit 1
+      fi
+      rm -f /tmp/paner-demo-flaky
+      echo "Downloaded"
+
+  - id: install
+    name: Install the download
+    needs: [flaky]
+    run: echo "Installed"
+
+  - id: optional
+    name: Optional extras
+    allow_failure: true
+    run: |
+      echo "This one may fail without blocking anything"
+      exit 2
+
+  - id: report
+    name: Final report
+    needs: [docker, swap, machine-config, build, optional]
+    run: |
+      echo "All done."
+      paner status note "requires restart"

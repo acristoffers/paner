@@ -1,0 +1,82 @@
+steps:
+  - id: blackbox
+    name: Create /blackbox
+    privileged: true
+    done_if: '[ -f /blackbox_file ] && grep -q blackbox_file /etc/fstab && [ -d /blackbox ]'
+    prompts:
+      - var: BLACKBOX_SIZE
+        type: choose
+        header: Blackbox size
+        options: [10GB, 20GB, 30GB, 50GB, 100GB, 150GB, 200GB, 1TB]
+        default: 1TB
+    run: |
+      sudo rm -rf /blackbox
+      if [[ "${IS_NVIDIA}" == "yes" ]]; then
+        sudo resize2fs /dev/nvme0n1p1
+      fi
+      sudo mkdir -p /blackbox
+      sudo fallocate -l "${BLACKBOX_SIZE}" /blackbox_file
+      sudo mkfs.ext4 /blackbox_file
+      sudo sed -i "/blackbox/d" /etc/fstab
+      printf "/blackbox_file\t/blackbox\text4\tloop,nofail\t0\t0\n" | sudo tee -a /etc/fstab
+      sudo mount -t ext4 -o loop /blackbox_file /blackbox
+      while ! mountpoint -q /blackbox; do sleep 1; done
+      sudo chown "$(id -u):$(id -g)" /blackbox
+      sudo chmod ug=rwx,o=rx /blackbox
+      setfacl -Rdm "u:$(id -u):rwx" /blackbox
+      setfacl -Rm "u:$(id -u):rwx" /blackbox
+      mkdir -p /blackbox/config /blackbox/data/{bags,logs}
+
+  - id: machine-config
+    name: Create machine configuration
+    description: Finds this machine in the machine database; asks which one when the serial number has several.
+    privileged: true
+    needs: [apt, blackbox]
+    prompts:
+      - var: USE_MACHINE_DB
+        type: confirm
+        header: Use Machine DB?
+        default: true
+        when: '[[ $IS_NVIDIA == no ]]'
+    script: ../scripts/machine-config.sh
+
+  - id: rvpn
+    name: Set up rVPN
+    privileged: true
+    needs: [apt]
+    prompts:
+      - var: RECONFIGURE_RVPN
+        type: confirm
+        header: Reconfigure rVPN?
+        default: false
+        when: nmcli -t -f type connection show | grep -qx vpn
+        "no": {then: done, reason: kept the current rVPN}
+      - var: RVPN_FILE
+        type: choose
+        header: rVPN file
+        options_from: find ~ -maxdepth 1 -name "*.ovpn"
+        empty: {then: skip, reason: no VPN file found in your home directory}
+    run: |
+      if [[ ! -f $RVPN_FILE ]]; then
+        paner status fail "No such file: $RVPN_FILE"
+        exit 0
+      fi
+      connections=$(nmcli -t -f uuid,type con show | grep vpn | cut -f1 -d:) || true
+      [[ -n "$connections" ]] && sudo nmcli connection delete $connections
+      sudo nmcli connection import type openvpn file "${RVPN_FILE}"
+      sudo nmcli connection modify "$(basename "${RVPN_FILE%.ovpn}")" ipv4.never-default yes connection.autoconnect yes
+
+  - id: user
+    name: Set up user
+    privileged: true
+    conditions:
+      - run: '[[ $IS_NVIDIA == yes ]]'
+        reason: only for Jetson machines
+    run: |
+      sudo groupmod -g 700 i2c
+      sudo usermod -aG dialout,i2c,disk nvidia
+      for group in dialout i2c disk; do
+        if ! id -nG | grep -qw "$group"; then
+          paner status note "requires restart"
+        fi
+      done

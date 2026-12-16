@@ -1,0 +1,97 @@
+# A tour of paner that needs no root: run it with `paner examples/demo`.
+name: Demo
+max_parallel: 4
+
+env:
+  DEMO_DIR: ${PANER_DIR}
+
+vars:
+  KERNEL: uname -r
+  IS_JETSON: '[[ -f /etc/nv_tegra_release ]] && echo yes || echo no'
+
+preamble: |
+  # Prints a fake progress bar on one line, as apt and curl do.
+  progress() {
+    for i in $(seq 0 5 100); do
+      printf '\r%s [%-20s] %3d%%' "$1" "$(printf '#%.0s' $(seq 1 $((i / 5))))" "$i"
+      sleep 0.05
+    done
+    echo
+  }
+
+include: [more.yml]
+
+steps:
+  - id: packages
+    name: Install packages
+    description: Pretends to install packages; holds the dpkg lock, so other steps using it wait.
+    locks: [dpkg]
+    run: |
+      echo "Kernel $KERNEL"
+      for p in curl git jq yq zstd; do
+        echo -e "\e[32mInstalling\e[0m $p"
+        progress "$p"
+      done
+
+  - id: docker
+    name: Set up docker
+    needs: [packages]
+    locks: [dpkg]
+    prompts:
+      - var: DOCKER_USER
+        type: input
+        header: Docker registry username
+        default: robot
+    run: |
+      echo "Logging in as $DOCKER_USER"
+      sleep 1
+      paner status note "log out and in again to use docker"
+
+  - id: jetson-only
+    name: Set up the Jetson shell
+    conditions:
+      - run: '[[ $IS_JETSON == yes ]]'
+        reason: only for Jetson machines
+    run: echo never on a laptop
+
+  - id: swap
+    name: Create swap
+    done_if: '[ -f "$DEMO_DIR/.swap-done" ]'
+    prompts:
+      - var: SWAP_SIZE
+        type: choose
+        header: Swap size
+        options: [2GB, 4GB, 8GB, 16GB]
+        default: 8GB
+    run: |
+      echo "Creating a $SWAP_SIZE swap file (not really)"
+      sleep 1.5
+      touch "$DEMO_DIR/.swap-done"
+      echo "Delete $DEMO_DIR/.swap-done to see this step run again"
+
+  - id: timezone
+    name: Set the time zone
+    prompts:
+      - var: TIMEZONE
+        type: filter
+        header: Time zone
+        options_from: 'timedatectl list-timezones 2>/dev/null || printf "Europe/Paris\nAmerica/Sao_Paulo\nUTC\n"'
+        default_from: 'timedatectl show --property=Timezone --value 2>/dev/null || echo UTC'
+    run: echo "Would set the time zone to $TIMEZONE"
+
+  - id: network
+    name: Configure the network
+    prompts:
+      - var: RECONFIGURE
+        type: confirm
+        header: Reconfigure the network?
+        default: false
+        "no": {then: done, reason: kept the current network}
+      - var: MODE
+        type: choose
+        header: Network mode
+        options:
+          - {label: Crossover cable, value: crossover, script: scripts/crossover.sh}
+          - {label: DHCP, value: dhcp}
+          - {label: Leave as is, then: skip, reason: left as is}
+    run: echo "Configuring $MODE"

@@ -1,0 +1,26 @@
+# A machine installer, as a gum-based install.sh with one script per step
+# would become with paner. It lives in tools/install/ of its project.
+#
+# Every prompt can be answered by an environment variable, for unattended
+# runs: SWAP_SIZE=8GB HOST_NAME=robot-01 paner tools/install
+name: Machine Installer
+max_parallel: 4
+
+env:
+  PROJECT_PATH: ${PANER_DIR}/../..
+
+vars:
+  HAS_APT: command -v apt-get >/dev/null && echo yes || echo no
+  IS_NVIDIA: '[[ -f /etc/nv_tegra_release ]] && echo yes || echo no'
+
+preamble: |
+  # Succeeds when every package given is installed.
+  all-installed() {
+    local package
+    for package in "$@"; do
+      dpkg-query -W -f='${db:Status-abbrev}' "$package" 2>/dev/null | grep -q '^i' || return 1
+    done
+  }
+
+include:
+  - steps/*.yml
