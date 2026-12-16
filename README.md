@@ -9,19 +9,7 @@ questions, some needing sudo, some to skip on some machines. Instead of a wall o
 you see at a glance what runs, what finished, what was skipped and why, and what failed, with its
 output a keystroke away.
 
-```
-╭─ Machine Installer ─────────────────────────────╮╭─ Details ───────────────────────────────────────╮
-│ ✓ Setup                                     4ms ││ Find the machine (machine)                      │
-│ ✓ Install packages                         5.8s ││ ✓ succeeded                                     │
-│ ⠼ Set up docker                            1.0s ││ 9.5s · exit 0                                   │
-│ ◌ Set up the Jetson shell only for Jetson… 2ms  │╰─────────────────────────────────────────────────╯
-│ ✓ Create swap                              1.5s │╭─ Output (2 lines) ──────────────────────────────╮
-│ ? Set the time zone                        2.1s ││ Looking up the machine database…                │
-│ ✗ Flaky download exit code 1               1.0s ││ Installing Simulator (SIM-0000)                 │
-│ ⊘ Install the download needs flaky, whic…       ││                                                 │
-╰─────────────────────────────────────────────────╯╰─────────────────────────────────────────────────╯
- ✓ 4  ✗ 1  ⠼ 1  ? 1  ◌ 1  ⊘ 1               tab: focus · r/x/s: retry/cancel/skip · e: log · ?: help
-```
+![paner running its demo](https://github.com/acristoffers/paner/raw/screenshots/paner.png)
 
 ## Installation
 
@@ -135,6 +123,8 @@ files, in name order. Step ids are global: `needs` can name steps of other files
 
 Prompts are asked before the script runs, in the order given. Types: `confirm`, `input`,
 `password`, `choose` and `filter` (choose by typing, for long lists).
+
+![A question asked by a step](https://github.com/acristoffers/paner/raw/screenshots/prompt.png)
 
 ```yaml
 prompts:
